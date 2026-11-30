@@ -40,7 +40,7 @@ from rich.text import Text
 
 import lifesim
 from lifesim.core.core import add_numpy_representers
-from lifesim.util.radiation import black_body
+from lifesim.util.radiation import black_body, load_planet_spectrum
 
 def etc(
         instrument_config_file: str,
@@ -116,7 +116,25 @@ def etc(
         sources = sources_config_file
 
     # ---------- Planet flux ----------
-    if 'ph_flux' in sources['planet']:
+    if 'spectrum_file' in sources['planet']:
+        spectrum_file = sources['planet']['spectrum_file']
+        # relative paths are read relative to the sources config file
+        if (not os.path.isabs(spectrum_file)) and isinstance(sources_config_file, str):
+            spectrum_file = os.path.join(os.path.dirname(os.path.abspath(sources_config_file)),
+                                         spectrum_file)
+        _status(f"Loading planet spectrum: [dim]{spectrum_file}[/dim]")
+        flux_planet_spectrum = load_planet_spectrum(
+            spectrum_file=spectrum_file,
+            flux_units=sources['planet'].get('flux_units', 'W/m2/um'),
+            wavelength_units=sources['planet'].get('wavelength_units', 'um'),
+            columns=sources['planet'].get('columns', (0, 1)),
+            observed_radius=sources['planet'].get('observed_radius'),
+            observed_distance=sources['planet'].get('observed_distance'),
+            radius=sources['planet'].get('radius'),
+            distance=sources['star']['distance'],
+            wl_range=(bus.data.inst['wl_bin_edges'][0], bus.data.inst['wl_bin_edges'][-1]),
+        )
+    elif 'ph_flux' in sources['planet']:
         _status("Using measured L-band photon flux for planet spectrum...")
         flux_planet_spectrum = [
             bus.data.inst['wl_bins'] * u.meter,
@@ -302,6 +320,12 @@ class SourceConfig(object):
                 overview.add_row("  Angular sep.",    f"{planet.get('angsep')} arcsec")
             if 'ph_flux' in planet:
                 overview.add_row("  Photon flux",     f"{planet.get('ph_flux')}")
+            if 'spectrum_file' in planet:
+                overview.add_row("  Spectrum file",   f"{planet.get('spectrum_file')}")
+                overview.add_row("  Flux units",      f"{planet.get('flux_units', 'W/m2/um')}")
+            if 'observed_radius' in planet:
+                overview.add_row("  Observed radius", f"{planet.get('observed_radius')} R⊕")
+                overview.add_row("  Observed distance", f"{planet.get('observed_distance')} pc")
 
         self._print(overview)
 
@@ -458,6 +482,75 @@ class SourceConfig(object):
                                   'separation': angsep * self.sources['star']['distance'],
                                   'ph_flux': ph_flux.value,
                                   }
+
+    def planet_from_spectrum(self,
+                             planet_name: str,
+                             spectrum_file: str,
+                             angsep: float,
+                             flux_units: str = 'W/m2/um',
+                             wavelength_units: str = 'um',
+                             columns: tuple = (0, 1),
+                             radius: float = None,
+                             observed_radius: float = None,
+                             observed_distance: float = None):
+        """
+        Adds a planet whose flux is read from a spectrum file. See
+        ``lifesim.util.radiation.load_planet_spectrum`` for the file format and how ``radius``,
+        ``observed_radius`` and ``observed_distance`` are used. ``add_star`` must be called first.
+
+        Parameters
+        ----------
+        planet_name : str
+            Name of the planet.
+        spectrum_file : str
+            Path to the spectrum file. A relative path is read relative to the sources config
+            file when ``etc`` runs.
+        angsep : float
+            Angular separation between planet and star in [arcsec].
+        flux_units : str
+            Units of the flux column, e.g. ``'W/m2/um'`` or ``'W/m2/um/sr'``.
+        wavelength_units : str
+            Units of the wavelength column, e.g. ``'um'``.
+        columns : tuple
+            Indices of the wavelength and flux columns.
+        radius : float
+            Planet radius in [earth_radii]. Needed for ``/sr`` units and for rescaling.
+        observed_radius : float
+            Planet radius the file was made for in [earth_radii].
+        observed_distance : float
+            Distance the file was made for in [pc].
+        """
+        self._print(Panel(
+            f"[bold white]Planet from spectrum:[/bold white] [cyan]{planet_name}[/cyan]",
+            border_style="green", expand=False
+        ))
+
+        if 'star' not in self.sources:
+            raise ValueError('Add the star with add_star before adding the planet.')
+
+        # check that the file can be read with the given settings before saving it
+        load_planet_spectrum(spectrum_file=spectrum_file,
+                             flux_units=flux_units,
+                             wavelength_units=wavelength_units,
+                             columns=columns,
+                             observed_radius=observed_radius,
+                             observed_distance=observed_distance,
+                             radius=radius,
+                             distance=self.sources['star']['distance'])
+        self._status(f"Spectrum file {spectrum_file} read with units {flux_units}")
+
+        self.sources['planet'] = {'name': planet_name,
+                                  'angsep': angsep,
+                                  'separation': angsep * self.sources['star']['distance'],
+                                  'spectrum_file': spectrum_file,
+                                  'flux_units': flux_units,
+                                  'wavelength_units': wavelength_units,
+                                  'columns': list(columns)}
+        for key, value in (('radius', radius),
+                           ('observed_radius', observed_radius),
+                           ('observed_distance', observed_distance)):
+            if value is not None:
+                self.sources['planet'][key] = value
 
     def list_lband(self):
         catalog = pd.read_csv(str(files("lifesim.analysis") / "etc_data" / "reliable_photometry.csv"))
