@@ -343,7 +343,9 @@ class Instrument(InstrumentModule):
         else:
             noise_dc_d = noise_dc_list
         
-        noise_dc = noise_dc_d * integration_time
+        # the dark current is an electron rate per spectral bin and output (no quantum efficiency),
+        # every output is read out by its own pixels
+        noise_dc = noise_dc_d * integration_time * self.data.options.array['num_outputs']
 
         # create mask returning only unique stars
         _, temp = np.unique(self.data.catalog.nstar, return_index=True)
@@ -762,7 +764,9 @@ class Instrument(InstrumentModule):
         else:
             noise_dc_d = noise_dc_list
         
-        noise_dc = noise_dc_d * integration_time
+        # the dark current is an electron rate per spectral bin and output (no quantum efficiency),
+        # every output is read out by its own pixels
+        noise_dc = noise_dc_d * integration_time * self.data.options.array['num_outputs']
 
         # Add up the noise and calculate the SNR
         noise = (noise_bg + noise_planet + noise_inst + noise_dc)
