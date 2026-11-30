@@ -99,6 +99,12 @@ def etc(
         bus.add_module(mirror)
         bus.connect(('inst', 'mirror'))
 
+    if bus.data.options.array['dc_per_pix'] != 0.:
+        _status("Adding dark current noise module...")
+        darkcurrent = lifesim.ElectronNoiseDarkCurrent(name='darkcurrent')
+        bus.add_module(darkcurrent)
+        bus.connect(('inst', 'darkcurrent'))
+
     bus.connect(('inst', 'transm'))
     bus.connect(('inst', 'exo'))
     bus.connect(('inst', 'local'))
