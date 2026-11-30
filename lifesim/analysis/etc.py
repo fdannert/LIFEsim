@@ -504,7 +504,7 @@ class SourceConfig(object):
             Name of the planet.
         spectrum_file : str
             Path to the spectrum file. A relative path is read relative to the sources config
-            file when ``etc`` runs.
+            file, both when it is checked here and when ``etc`` runs.
         angsep : float
             Angular separation between planet and star in [arcsec].
         flux_units : str
@@ -528,8 +528,13 @@ class SourceConfig(object):
         if 'star' not in self.sources:
             raise ValueError('Add the star with add_star before adding the planet.')
 
-        # check that the file can be read with the given settings before saving it
-        load_planet_spectrum(spectrum_file=spectrum_file,
+        # check that the file can be read with the given settings before saving it. A relative
+        # path is resolved against the sources config, as etc() does; the saved path stays as given
+        check_path = spectrum_file
+        if not os.path.isabs(check_path):
+            check_path = os.path.join(os.path.dirname(os.path.abspath(self.sources_config_file)),
+                                      check_path)
+        load_planet_spectrum(spectrum_file=check_path,
                              flux_units=flux_units,
                              wavelength_units=wavelength_units,
                              columns=columns,

@@ -227,3 +227,23 @@ def test_source_config_planet_from_spectrum(tmp_path):
     assert planet['separation'] == pytest.approx(0.2 * DISTANCE)
     assert planet['observed_radius'] == RADIUS_P
     assert planet['columns'] == [0, 1]
+
+
+def test_source_config_relative_spectrum_path(tmp_path, monkeypatch):
+    """A relative spectrum_file is checked against the sources config folder, like etc() reads it."""
+    from lifesim.analysis.etc import SourceConfig
+
+    cfg_dir = tmp_path / 'configs'
+    cfg_dir.mkdir()
+    _write_blackbody(cfg_dir / 'bb.txt', TEMP_P, RADIUS_P, DISTANCE)
+    monkeypatch.chdir(tmp_path)          # working directory is NOT the config folder
+
+    sc = SourceConfig('configs/sources.yaml', verbose=False)
+    sc.sources['star'] = {'temperature': 5778., 'radius': 1., 'distance': DISTANCE,
+                          'latitude': 0., 'l_sun': 1., 'name': 'Sol'}
+    sc.planet_from_spectrum('test b', 'bb.txt', angsep=0.2)
+    assert sc.sources['planet']['spectrum_file'] == 'bb.txt'   # saved config-relative
+
+    # a path relative to the working directory is not where etc() would look, so it is rejected
+    with pytest.raises(FileNotFoundError):
+        sc.planet_from_spectrum('test b', 'configs/bb.txt', angsep=0.2)
