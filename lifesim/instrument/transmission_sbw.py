@@ -4,6 +4,31 @@ from typing import Union
 from lifesim.core.modules import TransmissionModule
 
 
+def _bessel_j0(x: np.ndarray) -> np.ndarray:
+    """
+    Bessel function of the first kind of order zero, J0(x).
+
+    Rational approximations from Abramowitz & Stegun (1964), eqs. 9.4.1 and 9.4.3 (absolute
+    error < 1e-7). Implemented here so that LIFEsim does not need scipy.
+    """
+    x = np.abs(np.asarray(x, dtype=float))
+    out = np.empty_like(x)
+
+    small = x <= 3.
+    y = (x[small] / 3.) ** 2
+    out[small] = (1. + y * (-2.2499997 + y * (1.2656208 + y * (-0.3163866 + y * (
+        0.0444479 + y * (-0.0039444 + y * 0.0002100))))))
+
+    xl = x[~small]
+    y = 3. / xl
+    f0 = (0.79788456 + y * (-0.00000077 + y * (-0.00552740 + y * (-0.00009512 + y * (
+        0.00137237 + y * (-0.00072805 + y * 0.00014476))))))
+    theta0 = (xl - 0.78539816 + y * (-0.04166397 + y * (-0.00003954 + y * (
+        0.00262573 + y * (-0.00054125 + y * (-0.00029333 + y * 0.00013558))))))
+    out[~small] = f0 * np.cos(theta0) / np.sqrt(xl)
+    return out
+
+
 class TransmissionMapSBW(TransmissionModule):
     """
     Module for calculating single bracewell nulling interferometer transmission maps.
@@ -27,7 +52,25 @@ class TransmissionMapSBW(TransmissionModule):
                          image_angle: np.ndarray = None,
                          image_size: int = None):
         """
-        Return the transmission map of a double-Bracewell configuration for the LIFE array.
+        Return the transmission map of a single-Bracewell (two-aperture) configuration.
+
+        All four outputs 'tm1' to 'tm4' are the (same) transmission map of the single Bracewell
+        output. Unlike for the double Bracewell (X-array), there is no second output with which
+        to chop: the planet signal is only measured through the modulation of the transmission
+        as the array rotates. The part of the planet flux that does not vary with rotation is
+        indistinguishable from the constant backgrounds (stellar leakage, zodi, thermal, dark
+        current) and therefore does not count as signal. 'tm_chop' is thus the modulated part of
+        the transmission, i.e. the transmission minus its azimuthal (rotation) mean at the same
+        angular radius:
+
+            tm_chop(r, phi) = tm(r, phi) - <tm(r, phi')>_phi'
+
+        The azimuthal mean is evaluated analytically,
+        <sin^2(pi B r cos(phi) / lambda)>_phi = (1 - J0(2 pi B r / lambda)) / 2,
+        with the FoV taper (which depends on r only) and the on-axis null leak applied on top.
+        `transmission_curve` and `transmission_efficiency` use the mean over the discrete
+        rotation samples instead, so that `transm_eff` is exactly the standard deviation of the
+        transmission over one rotation.
 
         Parameters
         ----------
@@ -63,7 +106,8 @@ class TransmissionMapSBW(TransmissionModule):
         tm4
             Transmission map from fourth mode
         tm_chop
-            The chopped transmission map calculated by subtracting tm4 from tm3
+            The modulated part of the transmission map, i.e. the transmission map minus its
+            azimuthal mean at the same angular radius (zero azimuthal mean by construction)
 
         Notes
         -----
@@ -121,9 +165,17 @@ class TransmissionMapSBW(TransmissionModule):
 
         tm = np.sin(np.pi * self.data.inst['bl'] * alpha / wl_bins) ** 2
 
+        # azimuthal mean of tm at the radius of each point, needed for the modulated part
+        if 'tm_chop' in map_selection:
+            radius = np.sqrt(alpha ** 2 + beta ** 2)
+            tm_az_mean = (1 - _bessel_j0(2 * np.pi * self.data.inst['bl'] * radius
+                                         / wl_bins)) / 2
+
         if self.data.options.models['fov_taper'] == 'gaussian':
             fov_taper = np.exp(- (np.pi / 4 / hfov * np.sqrt(alpha ** 2 + beta ** 2)) ** 2)
             tm *= fov_taper
+            if 'tm_chop' in map_selection:
+                tm_az_mean = tm_az_mean * fov_taper
         elif self.data.options.models['fov_taper'] == 'none':
             pass
         else:
@@ -132,6 +184,8 @@ class TransmissionMapSBW(TransmissionModule):
         if self.data.options.array['on_axis_null_depth'] is not None:
             visibility = 1 - 2 * self.data.options.array['on_axis_null_depth']
             tm = tm * visibility + (1 - visibility) / 2
+            if 'tm_chop' in map_selection:
+                tm_az_mean = tm_az_mean * visibility + (1 - visibility) / 2
 
         # transmission map of mode 1
         if 'tm1' in map_selection:
@@ -149,9 +203,10 @@ class TransmissionMapSBW(TransmissionModule):
         if 'tm4' in map_selection:
             tm4 = tm
 
-        # difference of transmission maps 3 and 4 = "chopped transmission"
+        # modulated part of the transmission: subtract the azimuthal mean at each radius. The
+        # constant part of the planet flux cannot be separated from the constant backgrounds.
         if 'tm_chop' in map_selection:
-            tm_chop = tm
+            tm_chop = tm - tm_az_mean
 
         return tm1, tm2, tm3, tm4, tm_chop
 
@@ -160,6 +215,11 @@ class TransmissionMapSBW(TransmissionModule):
         """
         Integrates over transmission curves to get the transmission efficiency for signal and
         noise.
+
+        For the single Bracewell, the signal efficiency `transm_eff` is the RMS of the modulated
+        transmission curve, i.e. the standard deviation of the transmission over one rotation of
+        the array (see `transmission_curve`). The noise efficiency `transm_noise` is computed from
+        the full (unmodulated) transmission curve.
 
         Parameters
         ----------
@@ -220,7 +280,8 @@ class TransmissionMapSBW(TransmissionModule):
         Returns
         -------
         transm_curve_chop
-            Radial transmission curve corresponding to the chopped transmission map.
+            Modulated transmission curve: the transmission curve minus its mean over the
+            rotation angles, i.e. the part of the planet signal that varies with array rotation.
         transm_curve_tm4
             Radial transmission curve corresponding to the transmission map of the 4th mode 'tm4'.
         """
@@ -231,12 +292,15 @@ class TransmissionMapSBW(TransmissionModule):
         # create 1D array with azimuthal coordinates
         phi_lin = np.linspace(0, 2 * np.pi, phi_n, endpoint=False)
 
-        # retrieve the transmission curves
+        # retrieve the transmission curve
         (_, _, _,
-         transm_curve_tm4,
-         transm_curve_chop) = self.transmission_map(map_selection=['tm4', 'tm_chop'],
-                                                    direct_mode=True,
-                                                    d_alpha=angsep_rad * np.cos(phi_lin),
-                                                    d_beta=angsep_rad * np.sin(phi_lin))
+         transm_curve_tm4, _) = self.transmission_map(map_selection=['tm4'],
+                                                      direct_mode=True,
+                                                      d_alpha=angsep_rad * np.cos(phi_lin),
+                                                      d_beta=angsep_rad * np.sin(phi_lin))
+
+        # only the part of the planet signal that varies with rotation is usable signal: subtract
+        # the mean over the rotation samples (the last axis)
+        transm_curve_chop = transm_curve_tm4 - transm_curve_tm4.mean(axis=-1, keepdims=True)
 
         return transm_curve_chop, transm_curve_tm4
