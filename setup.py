@@ -45,6 +45,7 @@ setup(
                       'matplotlib>=3.7.0',
                       'numpy>=1.24.2',
                       'pandas>=1.5.3',
+                      'scipy',
                       'PyQt5>=5.15.4',
                       'tqdm>=4.64.1',
                       'GitPython>=3.1.32',

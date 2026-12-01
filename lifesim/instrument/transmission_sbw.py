@@ -1,32 +1,8 @@
 import numpy as np
 from typing import Union
+from scipy.special import j0 as _bessel_j0
 
 from lifesim.core.modules import TransmissionModule
-
-
-def _bessel_j0(x: np.ndarray) -> np.ndarray:
-    """
-    Bessel function of the first kind of order zero, J0(x).
-
-    Rational approximations from Abramowitz & Stegun (1964), eqs. 9.4.1 and 9.4.3 (absolute
-    error < 1e-7). Implemented here so that LIFEsim does not need scipy.
-    """
-    x = np.abs(np.asarray(x, dtype=float))
-    out = np.empty_like(x)
-
-    small = x <= 3.
-    y = (x[small] / 3.) ** 2
-    out[small] = (1. + y * (-2.2499997 + y * (1.2656208 + y * (-0.3163866 + y * (
-        0.0444479 + y * (-0.0039444 + y * 0.0002100))))))
-
-    xl = x[~small]
-    y = 3. / xl
-    f0 = (0.79788456 + y * (-0.00000077 + y * (-0.00552740 + y * (-0.00009512 + y * (
-        0.00137237 + y * (-0.00072805 + y * 0.00014476))))))
-    theta0 = (xl - 0.78539816 + y * (-0.04166397 + y * (-0.00003954 + y * (
-        0.00262573 + y * (-0.00054125 + y * (-0.00029333 + y * 0.00013558))))))
-    out[~small] = f0 * np.cos(theta0) / np.sqrt(xl)
-    return out
 
 
 class TransmissionMapSBW(TransmissionModule):
